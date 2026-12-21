@@ -1,5 +1,5 @@
-// One pool of glowing points for everything small that moves: embers, sparks,
-// wisp trails, pulse bursts and drifting motes. One draw call.
+// One pool of glowing points for everything small that moves: crash sparks,
+// ring bursts, spray and drifting motes in the drain. One draw call.
 import * as THREE from 'three';
 
 const VERTEX = `
@@ -48,6 +48,7 @@ export class Particles {
   private sizes: Float32Array;
   private geometry = new THREE.BufferGeometry();
   private material: THREE.ShaderMaterial;
+  private uniforms = { uScale: { value: 600 } };
   private static STRIDE = 14;
 
   constructor(capacity: number) {
@@ -62,7 +63,7 @@ export class Particles {
     this.material = new THREE.ShaderMaterial({
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,
-      uniforms: { uScale: { value: 600 } },
+      uniforms: this.uniforms,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       transparent: true,
@@ -143,6 +144,6 @@ export class Particles {
     (this.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     (this.geometry.attributes.aColor as THREE.BufferAttribute).needsUpdate = true;
     (this.geometry.attributes.aSize as THREE.BufferAttribute).needsUpdate = true;
-    this.material.uniforms.uScale.value = viewHeight / (2 * Math.tan((fovDegrees * Math.PI) / 360));
+    this.uniforms.uScale.value = viewHeight / (2 * Math.tan((fovDegrees * Math.PI) / 360));
   }
 }
