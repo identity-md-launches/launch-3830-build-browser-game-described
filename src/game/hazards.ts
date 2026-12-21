@@ -1,16 +1,30 @@
 // What lies down the drain: grates to steer around, gaps to jump, and rings to
-// thread for the multiplier. Laid out ahead of the marble in patterns that get
-// tighter as the run speeds up, and taken away once they are behind it.
+// thread for the multiplier, and from a few gears in, magenta sweeper grates that
+// turn around the wall so the open lane moves. Laid out ahead of the marble in
+// patterns that get tighter with each gear, and taken away once behind it.
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
 import { angleDiff, basisAt, BALL, frameAt, makeFrame, placeAt, RADIUS, ROLL } from './path';
 import type { Hole } from './tube';
 import { grateTexture } from './textures';
+import { GRAZE, hardOf, type Difficulty } from './rules';
 
 const TWO_PI = Math.PI * 2;
 const EIGHTH = TWO_PI / 8;
 
-export interface Grate { s: number; mid: number; width: number; mesh: THREE.Mesh; passed: boolean }
+export interface Grate {
+  s: number;
+  /** Where its middle is now. For a sweeper this turns with time. */
+  mid: number;
+  width: number;
+  mesh: THREE.Mesh;
+  passed: boolean;
+  /** Radians a second; 0 for a grate that stays put. */
+  spin: number;
+  phase: number;
+  /** The least wall (metres) between the marble and the grate while passing it. */
+  closest: number;
+}
 export interface Ring { s: number; theta: number; mesh: THREE.Mesh; done: boolean; got: boolean; flash: number }
 export interface Gap extends Hole { edges: THREE.Mesh[]; passed: boolean }
 
@@ -18,6 +32,8 @@ export interface Gap extends Hole { edges: THREE.Mesh[]; passed: boolean }
 export interface Crossing {
   grate: Grate | null;
   rings: Ring[];
+  /** Grates passed close enough to count as a graze. */
+  grazes: Grate[];
   missed: Ring[];
   /** Hazards cleared (grates passed beside, gaps jumped). */
   cleared: number;
@@ -29,8 +45,8 @@ export interface Hazards {
   gaps: Gap[];
   rings: Ring[];
   reset(): void;
-  /** Lay out patterns until `ahead`, for a marble going `speed` with `time` seconds into the run. */
-  fill(ahead: number, speed: number, time: number): void;
+  /** Lay out patterns until `ahead`, for a marble going `speed` in this gear at this difficulty. */
+  fill(ahead: number, speed: number, gear: number, d: Difficulty): void;
   /** Take away what is behind `behind`. */
   prune(behind: number): void;
   /** The marble rolled from s0 to s1 at angle theta and height h above the wall. */
@@ -59,6 +75,10 @@ export function buildHazards(kit: Kit): Hazards {
     side: THREE.DoubleSide,
   });
   const grateGlow = new THREE.MeshBasicMaterial({ color: 0xff3d1a, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+  const sweepMaterial = grateMaterial.clone();
+  sweepMaterial.emissive = new THREE.Color(0xff2fd0);
+  sweepMaterial.color = new THREE.Color(0x6a5878);
+  const sweepGlow = new THREE.MeshBasicMaterial({ color: 0xff2fd0, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
   const edgeMaterial = new THREE.MeshBasicMaterial({ color: 0xffc21a });
   const ringMaterial = new THREE.MeshStandardMaterial({ color: 0x40ffb0, emissive: new THREE.Color(0x40ffb0), emissiveIntensity: 2.2, metalness: 0.3, roughness: 0.3 });
   const ringGeometry = new THREE.TorusGeometry(RING_RADIUS, 0.075, 10, 40);
@@ -109,6 +129,8 @@ export function buildHazards(kit: Kit): Hazards {
 
   let next = 0;
   let laid = 0;
+  /** The hazards' own clock, which turns the sweepers. */
+  let now = 0;
   /** Where around the wall the last pattern left the way open. */
   let open = 0;
 
@@ -121,14 +143,17 @@ export function buildHazards(kit: Kit): Hazards {
     mesh.matrixWorldNeedsUpdate = true;
   };
 
-  const addGrate = (s: number, mid: number, eighths: number) => {
-    const mesh = new THREE.Mesh(sectorOf(eighths), grateMaterial);
-    const glow = new THREE.Mesh(glowOf(eighths), grateGlow);
+  const addGrate = (s: number, mid: number, eighths: number, spin = 0) => {
+    const sweeper = spin !== 0;
+    const mesh = new THREE.Mesh(sectorOf(eighths), sweeper ? sweepMaterial : grateMaterial);
+    const glow = new THREE.Mesh(glowOf(eighths), sweeper ? sweepGlow : grateGlow);
     mesh.add(glow);
     mesh.castShadow = true;
+    // A sweeper's phase is set so that it sits at `mid` now and turns from there.
+    const phase = mid - spin * now;
     placeAcross(mesh, s, mid);
     group.add(mesh);
-    grates.push({ s, mid, width: eighths * EIGHTH, mesh, passed: false });
+    grates.push({ s, mid, width: eighths * EIGHTH, mesh, passed: false, spin, phase, closest: Infinity });
   };
 
   const addGap = (s0: number, length: number, mid: number, eighths: number) => {
@@ -162,15 +187,41 @@ export function buildHazards(kit: Kit): Hazards {
   const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)];
 
   /** Lay one pattern at distance s. Returns where the next may start. */
-  const pattern = (s: number, speed: number, time: number): number => {
+  const pattern = (s: number, speed: number, gear: number, d: Difficulty): number => {
     laid += 1;
-    const hard = Math.min(1, time / 120);
-    const space = speed * (1.15 - hard * 0.45);
+    const hard = hardOf(gear);
+    // Room between patterns: generous in the first gears, tightening to its least by gear 9.
+    const space = speed * (1.35 - hard * 0.65) * d.space;
     const jump = speed * 0.4;
     // The opening run is the same every time: a free ring, then a grate on the right, then a gap right across.
     if (laid === 1) { addRing(s, 0); open = 0; return s + 34; }
     if (laid === 2) { addGrate(s, snap(EIGHTH), 3); open = -EIGHTH * 1.5; addRing(s + 14, -EIGHTH); return s + 40; }
     if (laid === 3) { return addGap(s, Math.min(jump, 6), 0, 8) + space; }
+    if (gear >= d.sweeperGear && Math.random() < 0.18 + hard * 0.14) {
+      // A sweeper: a grate that turns around the wall, so the open lane moves.
+      const dirn = Math.random() < 0.5 ? 1 : -1;
+      const spin = dirn * (0.9 + hard * 0.9 + Math.random() * 0.4);
+      const kind = Math.random();
+      if (kind < 0.4 || hard < 0.3) {
+        addGrate(s, snap(Math.random() * TWO_PI), 3, spin);
+        if (Math.random() < 0.7) addRing(s + 12, snap(open));
+        return s + space * 1.1;
+      }
+      if (kind < 0.75) {
+        // Half the wall shut, and a sweeper turning through the open half: wait for the window.
+        const mid = snap(open + Math.PI + (Math.random() - 0.5) * 1.2);
+        addGrate(s, mid, 4);
+        addGrate(s + 2, mid + Math.PI, 2, spin);
+        open = mid + Math.PI;
+        return s + space * 1.2;
+      }
+      // Two sweepers, opposite each other, turning together: a spinning cross.
+      const mid = snap(Math.random() * TWO_PI);
+      addGrate(s, mid, 2, spin);
+      addGrate(s, mid + Math.PI, 2, spin);
+      addRing(s + 14, snap(open));
+      return s + space * 1.2;
+    }
     const roll = Math.random();
     if (roll < 0.3) {
       // One wide grate somewhere near where the way was open.
@@ -241,10 +292,11 @@ export function buildHazards(kit: Kit): Hazards {
       rings.length = 0;
       next = 60;
       laid = 0;
+      now = 0;
       open = 0;
     },
-    fill(ahead, speed, time) {
-      while (next < ahead) next = Math.round(pattern(Math.round(next), speed, time));
+    fill(ahead, speed, gear, d) {
+      while (next < ahead) next = Math.round(pattern(Math.round(next), speed, gear, d));
     },
     prune(behind) {
       for (let i = grates.length - 1; i >= 0; i -= 1) if (grates[i].s < behind) { remove(grates[i].mesh); grates.splice(i, 1); }
@@ -259,14 +311,20 @@ export function buildHazards(kit: Kit): Hazards {
       }
     },
     cross(s0, s1, theta, h) {
-      const result: Crossing = { grate: null, rings: [], missed: [], cleared: 0 };
+      const result: Crossing = { grate: null, rings: [], grazes: [], missed: [], cleared: 0 };
       const reach = BALL / ROLL;
       for (const g of grates) {
         if (g.passed) continue;
         if (s1 + BALL >= g.s - GRATE_THICK && s0 - BALL <= g.s + GRATE_THICK) {
-          if (Math.abs(angleDiff(theta, g.mid)) < g.width / 2 + reach * 0.8) { result.grate = g; return result; }
+          const clear = Math.abs(angleDiff(theta, g.mid)) - (g.width / 2 + reach * 0.8);
+          if (clear < 0) { result.grate = g; return result; }
+          g.closest = Math.min(g.closest, clear * ROLL);
         }
-        if (s0 - BALL > g.s + GRATE_THICK) { g.passed = true; result.cleared += 1; }
+        if (s0 - BALL > g.s + GRATE_THICK) {
+          g.passed = true;
+          result.cleared += 1;
+          if (g.closest < GRAZE) result.grazes.push(g);
+        }
       }
       for (const g of gaps) if (!g.passed && s0 > g.s1) { g.passed = true; result.cleared += 1; }
       for (const r of rings) {
@@ -278,8 +336,15 @@ export function buildHazards(kit: Kit): Hazards {
       return result;
     },
     animate(dt, clock) {
+      now += dt;
       const pulse = 1.4 + Math.sin(clock * 6) * 0.4;
       grateMaterial.emissiveIntensity = pulse;
+      sweepMaterial.emissiveIntensity = 1.6 + Math.sin(clock * 9) * 0.5;
+      for (const g of grates) {
+        if (g.spin === 0) continue;
+        g.mid = angleDiff(g.phase + g.spin * now, 0);
+        placeAcross(g.mesh, g.s, g.mid);
+      }
       for (const r of rings) {
         const mat = r.mesh.material;
         if (!(mat instanceof THREE.MeshStandardMaterial)) continue;

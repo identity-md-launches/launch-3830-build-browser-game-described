@@ -1,15 +1,21 @@
 # Gutter Ball
 
-Steer a marble down an endless neon storm drain that twists and keeps speeding up. Steer around
-grates, jump gaps and thread rings to raise your multiplier. One crash ends the run, so beat
-your best distance.
+Steer a marble down an endless neon storm drain that twists and shifts up a gear every few
+seconds. Dodge grates and turning sweepers, jump gaps, and thread rings or graze grates close to
+raise the multiplier. One crash ends the run, so beat your best score.
 
-This is stage 1 of 3: the world and the core loop. You can play it from Play to the end screen.
-The game is in `src/game`, made of `index.ts` (the run rules and camera), `path.ts` (the
-drain's curve), `tube.ts` (the drain's wall, with real holes for gaps), `hazards.ts` (grates,
-gaps, rings and the patterns they are laid in), `marble.ts`, `textures.ts`, `audio.ts`,
-`overlay.ts` and `particles.ts`. `src/game/items.json` is still `{ "items": [] }`. See
-[DESIGN.md](DESIGN.md) for the tokens, type, components and responsive behaviour.
+This is stage 2 of 3: depth. Stage 1 made the world and the core loop. Stage 2 adds gears, the
+graze-and-chain multiplier, sweeper grates, a saved best score shown in play, a difficulty option
+and an answer in light and motion to every action. The game is in `src/game`:
+- `index.ts`: the run, the camera, the HUD and the feedback.
+- `rules.ts`: the difficulties, gears, chain and points.
+- `path.ts`: the drain's curve.
+- `tube.ts`: the drain's wall, with real holes for the gaps.
+- `hazards.ts`: grates, sweepers, gaps, rings and the patterns they are laid in.
+- `marble.ts`, `textures.ts`, `audio.ts`, `overlay.ts` and `particles.ts`.
+
+`src/game/items.json` is still `{ "items": [] }`. See [DESIGN.md](DESIGN.md) for the tokens,
+type, components and responsive behaviour.
 
 ## Install, preview and rebuild
 
@@ -29,77 +35,104 @@ game from `src/game` with its own platform files.
 ## How it plays
 
 - **Steer** around the drain's wall with A/D, the arrow keys, mouse look, the touch stick or
-  drag, or the controller's stick. The camera turns with the marble. The wall pulls the marble
-  back toward the bottom, and the bends throw it outward harder as the speed rises.
-- **Jump** (Space, the touch Jump button, or controller A) over gaps in the floor. Jump input is
-  buffered for 0.14 s, with a 0.1 s grace after you leave the edge.
-- **Grates** (glowing orange lattices) end the run if you touch them, and you cannot jump them.
-  **Gaps** (amber edges) drop you out of the drain. **Rings** (green) add +1 to the multiplier,
-  up to x9. Missing a ring resets it to x1.
-- **Speed** starts at 16 m/s and never stops rising (`speedAt` in `index.ts`). The patterns get
-  closer together and harder over the first two minutes. Score is metres travelled times the
-  multiplier. The kit keeps the best score, and the game stores the best distance with `kit.store`.
-- If you do nothing, the run ends after about 5 s of play: the opening grate covers the bottom
-  of the drain, and a gap across the whole floor follows it.
+  drag, or the controller's stick. The wall pulls the marble back toward the bottom, and the bends
+  throw it outward harder as the speed rises. Steering quickens a little with each gear, up to
+  4.6 rad/s.
+- **Jump** (Space, the touch Jump button, or controller A) over gaps. Jump is the only declared
+  action. Its input is buffered for 0.14 s, with a 0.1 s grace after you leave the edge.
+- **Grates** (orange, still) end the run if you touch them. **Sweepers** (magenta) are grates that
+  turn around the wall at 0.9 to 2.2 rad/s. You cannot just pick a lane past them: you time a
+  window, and when one turns through the open half of a half-shut wall, the lane you need moves.
+  They start in gear 3 on Mid, gear 5 on Easy and gear 2 on Hard. **Gaps** (amber edges) drop you
+  out of the drain. **Rings** (green) add +1 to the multiplier. Missing one drops it to x1.
+- **Risk for reward**: pass a grate or a sweeper with less than 0.55 m of wall to spare for a
+  **graze**: +1 multiplier (up to x12) and 30 points times the multiplier. A ring is worth 50
+  times the multiplier. The multiplier holds only for the `Multiplier hold` meter (7 s on Mid). Each
+  ring or graze refills it. When it runs out the multiplier drops by one, so a high multiplier
+  means riding close to the grates.
+- **Speed** climbs in gears: a new gear every 15 s on Mid (18 s Easy, 12 s Hard), announced with
+  its speed. Each gear is faster than the last, with no top (`gearSpeed` in `rules.ts`: 16, 20,
+  24, 27... m/s on Mid, 51 m/s at 3 minutes, 70 m/s at 5). The room between patterns shrinks until
+  gear 9.
+- **Score** is metres travelled times the multiplier, plus ring and graze points. The best score
+  is saved with `kit.store` (`bestScore`, and `bestDistance` for the end screen). It is shown in
+  play as the `Best` counter beside `Score`, and kept across Play again.
+- **Level** on the title screen: `Mid` (default), `Easy` (13 m/s start, smaller gears, longer
+  gears, more room, sweepers later, 9 s hold), `Hard` (19 m/s start, bigger and shorter gears,
+  less room, sweepers from gear 2, 5 s hold).
 
-## Validation (stage 1, recorded on this machine)
+## Validation (stage 2, recorded on this machine)
 
 | Check | Command | Result |
 | --- | --- | --- |
 | Typecheck | `npx tsc --noEmit -p .` | passed, no errors |
-| Source check + production build | `npm run build` | `source check: src/game is clean (10 files)`, then vite built `dist/index.html`, one CSS and one JS bundle (about 750 kB, 203 kB gzipped) |
+| Source check + production build | `npm run build` | `source check: src/game is clean (11 files)`, then vite built `dist/index.html`, one CSS and one JS bundle (756 kB, 205 kB gzipped) |
 | Share metadata | `node tools/share-meta.mjs` | title, description, favicon, og:title and og:image are in `dist/index.html` |
-| Idle run (Playwright, headless Chromium with SwiftShader, 960x540) | scratch script: click Play, press nothing | run ended through `kit.end` after 5.2 s of game time at 93 m (hit the opening grate); `progress` never went down; no console or page errors; the end screen and best distance showed |
-| Phone run (390x844, touch) | same, with touch | the title screen shows the name, the one-line description and Play on the first screen; the run reached the end screen after 6.2 s of game time |
-| Keyboard input | hold ArrowLeft, then D, then Space | angle went from 1 to -78 degrees, then to +71; the jump peaked at 1.43 m |
-| Touch input | pointer down/up on the kit's Jump button | the jump peaked at 1.48 m; `device` read `touch` |
-| Side-on phone (844x390, touch) | screenshot during play | the HUD and the Jump button do not overlap the overlay |
-| Design probe | `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` | 14 of 16 passed: render, layout, targets, contrast, eyebrows, type-sizes, type-faces, glyphs, slogans, repetition, copy-budget (45 words at 390), chrome, motion, share. **casing** and **tracking** failed on the kit's uppercase, letter-spaced title, tagline and buttons (`src/platform/shell.css:42` and nearby), which this job may not change |
+| Idle run (Playwright, headless Chromium, SwiftShader, 960x540) | scratch script: Play, press nothing | ended through `kit.end` after 6.8 s of game time at 95 m, score 226 ("You hit a grate at 58 km/h in gear 1."); `progress` never went down; no console or page errors |
+| Play again | click `Play again` on the end screen | back in play in 514 to 961 ms of wall time, even with software WebGL at 8 to 17 fps |
+| Best score | HUD after Play again | counters `SCORE:3, BEST:226, MULTIPLIER:x1, GEAR:1, DISTANCE:3 m`, objective `Beat your best score of 226`, meters `Next gear` and `Multiplier hold` |
+| Level option | pick Easy, then Hard, then Play | start speed 13 m/s on Easy and 19 m/s on Hard (16 on Mid) |
+| Keyboard | hold ArrowLeft, then D, then Space | angle -56 then +144 degrees, jump peaked at 1.57 m |
+| Touch (390x844 and 844x390) | pointer down/up on the kit's Jump button | jump peaked at 1.43 m, `device` read `touch`; screenshots show the five counters, two meters and the notice clear of each other and of the Jump button |
+| Tuning simulation | scratch Node script: the real `hazards.ts`, `tube.ts` and `rules.ts` with a stub kit, a bot that sees the next two grates, steers and jumps; 24 runs per row | Mid: novice bot (0.45 s reactions, 60% steering) median 23 s; good bot (0.22 s, 90%) median 161 s, p75 249 s. Easy: novice 38 s. Hard: novice 18 s, good 102 s. Every death was a grate or sweeper, the speed was still rising, and grazes and sweepers registered (Mid good bot: 96 grazes and 59 sweepers a run) |
+| Design probe | `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` | 14 of 16 passed. **layout** first failed: the Level choices "Normal / Gentle / Fierce" ran 74 px off a 320 view and 26 px off a 390 view. Fixed with the labels Mid / Easy / Hard (`src/game/rules.ts:28-30`), measured to end at the panel's edge at 320 and 390, and the probe then passed. **casing** and **tracking** still fail on the kit's uppercase, letter-spaced title, tagline, label and buttons (`src/platform/shell.css:28`, `:58`), which this job may not change |
 
 ### Better Interface review (six domains)
 
-Scope: the title screen, play HUD, overlay and end screen at 960x540, 1440 (probe), 390x844 and
-844x390. The kit owns the menus and HUD markup, so its fixes are out of scope.
+Scope: the title screen, play HUD, overlay and end screen at 960x540, 1440 and 320 (probe),
+390x844 and 844x390. The kit owns the menus and HUD markup, so changes to them are out of scope.
 
-- **Accessibility (checked)**: the kit's buttons are native, with a visible focus ring (seen on
-  Play in the 390 screenshot). Reduced motion turns off the shake, the crash flash and the growing
-  pop (`src/game/index.ts:127-128`, `src/game/overlay.ts:42`, `src/game/overlay.ts:65`). State is
-  never shown by colour alone. Not performed: a screen-reader session, and a controller on real
-  hardware.
-- **Layout (checked)**: the overlay stays inside `layout.free` with a margin and a clip
-  (`src/game/overlay.ts`). The probe found no overflow at 320, 390 or 1440.
-- **Writing (checked)**: the tagline was three fragments ending in full stops ("One marble. One
-  storm drain. No brakes."), a slogan stack. It is now one plain line (`src/game/index.ts:444`).
-  The briefing used "Steer" twice; it now starts with "Roll down...". End-screen copy names the
-  cause of each crash.
-- **Typography (checked)**: the overlay uses two sizes. The kit's scale uses four sizes per
-  width. Caps and tracking on the kit's headings and buttons are a remaining limitation of the
-  protected kit.
-- **Colours (checked)**: the probe measured all solid-background text at 4.5:1 or better. Text
-  over the WebGL canvas (12 boxes) was not measured; overlay text has a dark outline for that.
-- **UI (checked)**: rings have three visible states (waiting, threaded, missed). Each hazard kind
-  has its own colour and shape.
+- **Accessibility (checked)**: the kit's native buttons and focus ring are unchanged. With reduced
+  motion the game turns off the new lean, FOV kick and edge light, as well as the shake and the
+  flashes (`src/game/index.ts:226`, `:234`, `:436`, `:480`; `src/game/overlay.ts:48`, `:56`, `:79`).
+  No state is shown by colour alone: every ring, graze, gear and chain change also has text (the
+  line under the pop or a notice) and a sound. Not performed: a screen-reader session, and a
+  controller on real hardware.
+- **Layout (checked)**: the overlay stays in `layout.free`. The probe found no overflow after the
+  Level label fix. The 390 and 844 play screenshots show the HUD pieces apart.
+- **Writing (checked)**: the objective says the goal in plain words and changes only at
+  milestones. Notices name the cause and the number ("Close shave +60", "Chain cooling: x2",
+  "Gear 4: 96 km/h"). The briefing (43 words) names each hazard and the risk move.
+- **Typography (checked)**: the overlay still uses two sizes. The kit's caps and tracking remain
+  a limitation of the protected kit.
+- **Colours (checked)**: the probe measured solid-background text at 4.5:1 or better. Each hazard
+  kind has its own hue, and each event lights the marble and the edges in its own hue. Text over
+  the WebGL canvas was not measured; overlay text keeps a dark outline.
+- **UI (checked)**: every action and hit has an answer in light, motion and sound (see DESIGN.md,
+  Components). The meters show what is coming (next gear) and what is at stake (multiplier hold).
 
 Findings and fixes:
 
-1. HIGH. Hazards stayed hidden after leaving the title screen, because the idle state hid them and
-   a new run did not show them again. Fixed at `src/game/index.ts:242`, and confirmed in the run
-   screenshot (a ring and a grate are visible).
-2. MEDIUM. The neon strips and the marble light washed the view out to white under bloom. Fixed:
-   drain emissive 1.6 to 0.75 (`src/game/tube.ts:70`), narrower strips
-   (`src/game/textures.ts:89`), bloom strength 0.75 to 0.55 (`src/game/index.ts:260`), marble
-   light 22 to 7 and moved off the wall (`src/game/marble.ts:35`, `src/game/index.ts:182`).
-3. MEDIUM. The tagline was a slogan stack. Fixed, see Writing above.
-4. LOW. The title screen was too slow to screenshot in headless Chromium. The glow pass is now
-   skipped behind the title (`src/game/index.ts:254`), and the probe renders.
-5. Not fixable here: the kit CSS uses caps and tracking (`src/platform/shell.css:22`, `:24`,
-   `:28`, `:42`, `:43`).
+1. HIGH. The saved best score was 2 points lower than the end screen's, because score still
+   counted in the frame the marble crashed. Fixed: score counts only while alive, and the best is
+   saved again at the end (`src/game/index.ts`, `finish` and `update`).
+2. HIGH. The crash reason read "at 0 km/h", because the speed had already wound down. Fixed by
+   keeping the speed at the moment of the crash (`crashSpeed`).
+3. MEDIUM. The Level choices overflowed a 320 or 390 wide phone. Fixed with shorter labels (see
+   the probe row).
+4. MEDIUM. The kit sets a meter's label only once, so a label with the gear and speed in it would
+   never have updated. The gear moved to its own counter, and the meters have fixed labels.
+5. LOW. An objective rewritten every frame ("N points to go") makes the kit measure the HUD again
+   every frame. It now changes only at milestones.
+6. Not fixable here: the kit CSS uses caps and tracking (`src/platform/shell.css:28`, `:58` and
+   nearby).
 
-Limitations: headless Chromium renders WebGL in software here at about 1.5 game updates a second.
-So the 30 fps target at 1280x720 was not measured, and no full skilled run was automated past the
-first gap. Sound was not listened to; the kit's analyser reported a signal (`audioPeak` 0.12)
-during play. og:image is an inline SVG data URI, because no image files may be added, and some
-link unfurlers will not show it. Status: complete for stage 1, with the limits above.
+Limitations:
+- Headless Chromium renders WebGL in software here at 8 to 17 fps, and the kit caps a step at
+  1/20 s. So no browser run got past gear 1, and the gear-up, graze and sweeper effects were
+  checked in the simulation and by reading the code, not seen on screen.
+- The bot is not a person: it jumps perfectly and ignores the wall pull and the bends. The 30 s
+  and 3 minute targets are estimates from it.
+- `kit.store` saves through the host page. In a standalone tab, without a host, the best score
+  lasts across Play again but not across a reload (the scratch test showed `BEST` reset after a
+  reload).
+- A quick key press and release inside one frame did not jump in one headless run at 8 fps; a held
+  press always did.
+- Sound was not listened to.
+- og:image is an inline SVG data URI, because no image files may be added, and some link
+  unfurlers will not show it.
+
+Status: complete for stage 2, with the limits above.
 
 ---
 

@@ -3,7 +3,7 @@
 // the rush of air, and an effect for each thing that happens.
 import type { Kit } from '../platform/kit/types';
 
-export type SoundName = 'jump' | 'land' | 'ring' | 'miss' | 'crash' | 'fall' | 'pass' | 'start';
+export type SoundName = 'jump' | 'land' | 'ring' | 'miss' | 'crash' | 'fall' | 'pass' | 'start' | 'graze' | 'gear' | 'chain' | 'best';
 
 export interface SoundState {
   /** 0 to 1, how far the speed has risen. */
@@ -196,6 +196,25 @@ export function createSound(kit: Kit): Sound {
         case 'fall':
           tone('sine', 520, at, 0.35, 1.1, master, 60);
           tone('triangle', 780, at, 0.12, 1.1, send, 90);
+          break;
+        case 'graze':
+          // A metal scrape that rises with the multiplier.
+          burst(at, 0.1, 0.3, 5200, 'highpass', master);
+          tone('sawtooth', note(36 + Math.min(12, level)), at, 0.12, 0.16, send, note(43 + Math.min(12, level)));
+          break;
+        case 'gear':
+          tone('sawtooth', note(19), at, 0.16, 0.45, master, note(31));
+          tone('triangle', note(31), at + 0.08, 0.2, 0.35, send);
+          tone('triangle', note(38), at + 0.16, 0.18, 0.4, send);
+          break;
+        case 'chain':
+          tone('triangle', 330, at, 0.14, 0.3, master, 160);
+          break;
+        case 'best':
+          tone('sine', note(36), at, 0.22, 0.25, master);
+          tone('sine', note(40), at + 0.09, 0.22, 0.25, master);
+          tone('sine', note(43), at + 0.18, 0.22, 0.25, master);
+          tone('triangle', note(48), at + 0.27, 0.2, 0.6, send);
           break;
         case 'start':
           tone('triangle', note(24), at, 0.2, 0.2, master);

@@ -12,7 +12,7 @@ if (html.includes('og:title')) {
   process.exit(0);
 }
 const icon = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0818'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%233ef2ff' stroke-width='4'/%3E%3Ccircle cx='32' cy='36' r='11' fill='%232f57d8'/%3E%3Ccircle cx='28' cy='32' r='3' fill='%23eef4ff'/%3E%3C/svg%3E";
-const desc = 'Gutter Ball: steer a marble down an endless neon storm drain. Dodge grates, jump gaps, thread rings and beat your best distance.';
+const desc = 'Gutter Ball: steer a marble down an endless neon storm drain. Dodge grates, jump gaps, graze close for a multiplier and beat your best score.';
 const head = [
   '<title>Gutter Ball</title>',
   `<meta name="description" content="${desc}" />`,

@@ -1,6 +1,6 @@
 // What the game draws on the kit's HUD canvas: a dark edge that tightens with
-// speed, the multiplier popping up when a ring is threaded, and a flash on a
-// crash. Placed every frame from kit.hud.layout(): only inside `free`, the part
+// speed, the multiplier popping up when a ring is threaded or a grate grazed,
+// an edge light in the colour of whatever just happened, and a flash on a crash. Placed every frame from kit.hud.layout(): only inside `free`, the part
 // of the view the kit's own display leaves alone, with a margin of our own.
 import type { HudLayout } from '../platform/kit/types';
 
@@ -14,6 +14,11 @@ export interface OverlayState {
   crash: number;
   /** A short line under the pop ("Ring missed"), or empty. */
   word: string;
+  /** The colour of the line, a CSS colour. */
+  wordColor: string;
+  /** The edge light: "r, g, b" and how strong it is now, 0 to 1. */
+  tint: string;
+  tintLevel: number;
   reducedMotion: boolean;
 }
 
@@ -38,6 +43,15 @@ export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, s: Ove
   edge.addColorStop(1, `rgba(4, 2, 12, ${(0.35 + s.pace * 0.25).toFixed(3)})`);
   ctx.fillStyle = edge;
   ctx.fillRect(0, 0, w, h);
+
+  // A glow from the edges in the colour of what just happened (green ring, magenta graze, white gear).
+  if (s.tintLevel > 0.01 && !s.reducedMotion) {
+    const glow = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.hypot(w, h) * 0.6);
+    glow.addColorStop(0, `rgba(${s.tint}, 0)`);
+    glow.addColorStop(1, `rgba(${s.tint}, ${(s.tintLevel * 0.32).toFixed(3)})`);
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, w, h);
+  }
 
   if (s.crash > 0.01 && !s.reducedMotion) {
     ctx.fillStyle = `rgba(255, 80, 60, ${(s.crash * 0.35).toFixed(3)})`;
@@ -80,7 +94,7 @@ export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, s: Ove
     ctx.lineWidth = 4;
     ctx.strokeStyle = 'rgba(6, 4, 20, 0.85)';
     ctx.strokeText(s.word, cx, cy + 34);
-    ctx.fillStyle = '#ffd6e4';
+    ctx.fillStyle = s.wordColor;
     ctx.fillText(s.word, cx, cy + 34);
   }
   ctx.restore();
