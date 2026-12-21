@@ -13,7 +13,7 @@ export interface Marble {
   material: THREE.MeshPhysicalMaterial;
 }
 
-export function buildMarble(kit: Kit, scene: THREE.Scene): Marble {
+export function buildMarble(kit: Kit, scene: THREE.Scene, env: THREE.Texture | null): Marble {
   const material = new THREE.MeshPhysicalMaterial({
     map: marbleTexture(kit),
     roughness: 0.12,
@@ -22,6 +22,8 @@ export function buildMarble(kit: Kit, scene: THREE.Scene): Marble {
     clearcoatRoughness: 0.05,
     emissive: new THREE.Color(0x2244ff),
     emissiveIntensity: 0.35,
+    envMap: env,
+    envMapIntensity: 1.1,
   });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(BALL, 32, 20), material);
   mesh.castShadow = true;
@@ -37,7 +39,7 @@ export function buildMarble(kit: Kit, scene: THREE.Scene): Marble {
 
   const shadowLight = new THREE.DirectionalLight(0xffffff, kit.quality === 'low' ? 0 : 0.9);
   shadowLight.castShadow = kit.quality !== 'low';
-  const size = kit.quality === 'high' ? 1024 : 512;
+  const size = kit.quality === 'high' ? 2048 : 1024;
   shadowLight.shadow.mapSize.set(size, size);
   const cam = shadowLight.shadow.camera;
   cam.left = -3; cam.right = 3; cam.top = 3; cam.bottom = -3; cam.near = 0.1; cam.far = 12;

@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
 import { angleDiff, frameAt, makeFrame, outward, RADIUS } from './path';
-import { pipeTextures } from './textures';
+import { pipeTextures, surfaceTextures } from './textures';
 
 export interface Hole {
   /** Where the hole starts and ends along the drain. Whole numbers: the rings are one apart. */
@@ -63,13 +63,17 @@ export function buildTube(kit: Kit): Tube {
 
   const tex = pipeTextures(kit);
   tex.map.repeat.set(1, 1);
+  const surface = surfaceTextures(kit);
   const material = new THREE.MeshStandardMaterial({
     map: tex.map,
+    bumpMap: surface.bump,
+    bumpScale: 1.6,
+    roughnessMap: surface.rough,
     emissiveMap: tex.glow,
     emissive: new THREE.Color(0x29f0ff),
     emissiveIntensity: 0.75,
-    roughness: 0.55,
-    metalness: 0.15,
+    roughness: 0.9,
+    metalness: 0.2,
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.frustumCulled = false;

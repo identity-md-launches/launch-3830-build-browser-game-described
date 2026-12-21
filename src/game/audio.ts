@@ -3,7 +3,7 @@
 // the rush of air, and an effect for each thing that happens.
 import type { Kit } from '../platform/kit/types';
 
-export type SoundName = 'jump' | 'land' | 'ring' | 'miss' | 'crash' | 'fall' | 'pass' | 'start' | 'graze' | 'gear' | 'chain' | 'best';
+export type SoundName = 'jump' | 'land' | 'ring' | 'miss' | 'crash' | 'fall' | 'pass' | 'start' | 'graze' | 'gear' | 'chain' | 'best' | 'thunder' | 'splash';
 
 export interface SoundState {
   /** 0 to 1, how far the speed has risen. */
@@ -16,11 +16,16 @@ export interface SoundState {
   playing: boolean;
   /** The multiplier, which lifts the melody. */
   multiplier: number;
+  /** 0 to 1: how near the rain falling through a street inlet is. */
+  rain: number;
+  /** Rolling through the stream on the floor. */
+  wet: boolean;
 }
 
 export interface Sound {
   update(dt: number, state: SoundState): void;
-  play(name: SoundName, level?: number): void;
+  /** `delay` in seconds, for thunder that follows its lightning. */
+  play(name: SoundName, level?: number, delay?: number): void;
 }
 
 const A = 55;
@@ -80,6 +85,37 @@ export function createSound(kit: Kit): Sound {
   airGain.gain.value = 0.02;
   loopNoise().connect(airFilter).connect(airGain).connect(master);
 
+  // The drain's own hum: two detuned low saws under a slow-moving filter. Always on.
+  const humFilter = ctx.createBiquadFilter();
+  humFilter.type = 'lowpass';
+  humFilter.frequency.value = 160;
+  humFilter.Q.value = 6;
+  const hum = ctx.createGain();
+  hum.gain.value = 0.05;
+  for (const hz of [41.2, 41.6, 61.8]) {
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.value = hz;
+    osc.connect(humFilter);
+    osc.start();
+  }
+  humFilter.connect(hum).connect(master);
+  const lfo = ctx.createOscillator();
+  lfo.frequency.value = 0.09;
+  const lfoDepth = ctx.createGain();
+  lfoDepth.gain.value = 70;
+  lfo.connect(lfoDepth).connect(humFilter.frequency);
+  lfo.start();
+
+  // The storm above: a steady hiss of rain, louder under the street inlets.
+  const rainFilter = ctx.createBiquadFilter();
+  rainFilter.type = 'bandpass';
+  rainFilter.frequency.value = 3200;
+  rainFilter.Q.value = 0.5;
+  const rainGain = ctx.createGain();
+  rainGain.gain.value = 0.02;
+  loopNoise().connect(rainFilter).connect(rainGain).connect(master);
+
   // The music bus, darker behind the menus.
   const music = ctx.createGain();
   music.gain.value = 0.5;
@@ -123,6 +159,7 @@ export function createSound(kit: Kit): Sound {
   let nextStep = 0;
   let multiplier = 1;
   let pace = 0;
+  let dripIn = 0.5;
 
   const scheduleStep = (at: number) => {
     const i = step % 16;
@@ -161,10 +198,18 @@ export function createSound(kit: Kit): Sound {
       rollFilter.frequency.setTargetAtTime(110 + s.speed * 6, now, 0.1);
       airGain.gain.setTargetAtTime(s.playing ? 0.025 + s.pace * 0.07 : 0.015, now, 0.2);
       airFilter.frequency.setTargetAtTime(600 + s.speed * 30, now, 0.2);
-      void dt;
+      rainGain.gain.setTargetAtTime(0.018 + s.rain * 0.09, now, 0.25);
+      rollFilter.Q.value = s.wet ? 7 : 3;
+      // Drips: single plinks into the echo, now and then.
+      dripIn -= dt;
+      if (dripIn <= 0) {
+        dripIn = 0.25 + Math.random() * 1.2;
+        const hz = 1300 + Math.random() * 1500;
+        tone('sine', hz, now + 0.02, 0.05 + Math.random() * 0.04, 0.09, send, hz * 1.6);
+      }
     },
-    play(name, level = 1) {
-      const at = ctx.currentTime + 0.005;
+    play(name, level = 1, delay = 0) {
+      const at = ctx.currentTime + 0.005 + delay;
       switch (name) {
         case 'jump':
           tone('triangle', 260, at, 0.3, 0.22, master, 620);
@@ -215,6 +260,16 @@ export function createSound(kit: Kit): Sound {
           tone('sine', note(40), at + 0.09, 0.22, 0.25, master);
           tone('sine', note(43), at + 0.18, 0.22, 0.25, master);
           tone('triangle', note(48), at + 0.27, 0.2, 0.6, send);
+          break;
+        case 'thunder':
+          // A crack, then a long roll that rumbles off down the drain.
+          burst(at, 0.25 * level, 0.25, 2600, 'bandpass', send);
+          burst(at + 0.05, 0.8 * level, 2.6, 140, 'lowpass', master);
+          burst(at + 0.4, 0.5 * level, 1.8, 90, 'lowpass', send);
+          break;
+        case 'splash':
+          burst(at, 0.12 * level, 0.16, 1100, 'bandpass', master);
+          tone('sine', 700, at, 0.05 * level, 0.1, send, 1400);
           break;
         case 'start':
           tone('triangle', note(24), at, 0.2, 0.2, master);

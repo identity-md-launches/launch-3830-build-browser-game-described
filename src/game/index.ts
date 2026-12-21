@@ -6,19 +6,21 @@
 // multiplier chain) is in rules.ts, the drain's curve in path.ts, its wall in tube.ts, what lies in it in hazards.ts, the marble in
 // marble.ts, sound in audio.ts and the HUD drawing in overlay.ts.
 //
-// Like every game at launch it has no items: src/game/items.json is an empty
-// list, nothing here asks kit.owns, and there is no resume() and no preview.
+// The game has no items: src/game/items.json is an empty list, and nothing in
+// it is sold, priced or locked.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { Game, GameDefinition, InputState, Kit } from '../platform/kit/types';
 import { createSound } from './audio';
 import { buildHazards } from './hazards';
 import { buildMarble } from './marble';
 import { clearOverlay, drawOverlay } from './overlay';
 import { Particles } from './particles';
+import { buildScenery } from './scenery';
 import { angleDiff, BALL, basisAt, bendAtFrame, frameAt, makeFrame, outward, placeAt, ROLL } from './path';
 import { buildTube } from './tube';
 import {
@@ -50,13 +52,22 @@ function setup(kit: Kit): Game {
   const camera = new THREE.PerspectiveCamera(72, 16 / 9, 0.05, 260);
   kit.renderer.toneMappingExposure = 1.1;
 
-  scene.add(new THREE.HemisphereLight(0x5a6890, 0x120a1c, 0.9));
+  const sky = new THREE.HemisphereLight(0x5a6890, 0x120a1c, 0.9);
+  scene.add(sky);
+
+  // A generated room, blurred, for the glass and steel to reflect. Only the marble, grates and rings use it,
+  // so the drain itself stays dark.
+  const pmrem = new THREE.PMREMGenerator(kit.renderer);
+  const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  pmrem.dispose();
 
   const tube = buildTube(kit);
   scene.add(tube.mesh);
-  const hazards = buildHazards(kit);
+  const scenery = buildScenery(kit, Math.round(tube.reach) + 10);
+  scene.add(scenery.group);
+  const hazards = buildHazards(kit, env);
   scene.add(hazards.group);
-  const marble = buildMarble(kit, scene);
+  const marble = buildMarble(kit, scene, env);
   const particles = new Particles(kit.quality === 'low' ? 500 : 1400);
   scene.add(particles.points);
   const sound = createSound(kit);
@@ -81,6 +92,8 @@ function setup(kit: Kit): Game {
   let h = 0;
   let vh = 0;
   let grounded = true;
+  /** The marble has dropped below the floor while over a hole: meeting solid floor now means the far lip. */
+  let sunk = false;
   let coyote = 0;
   let jumpBuffer = 0;
   let diff: Difficulty = DIFFICULTIES[0];
@@ -121,6 +134,11 @@ function setup(kit: Kit): Game {
   let word = '';
   let wordFor = 0;
   let newBestSaid = false;
+  let farthestSaid = false;
+  /** Seconds to the next lightning, and how bright it is now. */
+  let stormIn = 4;
+  let storm = 0;
+  let stormFlicker = 0;
 
   const readNumber = (key: string): number => {
     const v = kit.store.get(key);
@@ -215,6 +233,8 @@ function setup(kit: Kit): Game {
     marble.shadowLight.position.copy(at).addScaledVector(dir, -5);
     marble.shadowLight.target.position.copy(at).addScaledVector(dir, 1);
     marble.shadowLight.target.updateMatrixWorld();
+    marble.shadowLight.castShadow = kit.quality !== 'low';
+    marble.shadowLight.intensity = kit.quality === 'low' ? 0 : 0.9;
 
     // The camera rides behind and turns with the marble, so the wall under it is always down.
     camTheta += angleDiff(theta, camTheta) * Math.min(1, dt * 9);
@@ -243,11 +263,21 @@ function setup(kit: Kit): Game {
       placeAt(lf, Math.PI + (Math.random() - 0.5) * 1.6, 2.8, at);
       particles.emit({ x: at.x, y: at.y, z: at.z, vx: 0, vy: -1, vz: 0, life: 0.9, size: 0.06, r: 0.5, g: 0.8, b: 1.4, lift: -9 });
     }
-    if (alive && grounded && started && Math.random() < dt * paceOf(speed) * 40) {
+    // In the stream the marble throws up spray; on the dry wall, sparks.
+    const wet = scenery.inWater(theta);
+    if (alive && grounded && started && Math.random() < dt * (wet ? 30 + paceOf(speed) * 60 : paceOf(speed) * 40)) {
       frameAt(s, lf);
-      placeAt(lf, theta + (Math.random() - 0.5) * 0.2, ROLL + BALL * 0.8, at);
+      placeAt(lf, theta + (Math.random() - 0.5) * 0.3, ROLL + BALL * 0.8, at);
       outward(lf, theta, dir);
-      particles.emit({ x: at.x, y: at.y, z: at.z, vx: lf.t.x * speed * 0.3 - dir.x * 2, vy: lf.t.y * speed * 0.3 - dir.y * 2, vz: lf.t.z * speed * 0.3 - dir.z * 2, life: 0.35, size: 0.07, r: 0.6, g: 1.6, b: 2.2, drag: 2 });
+      const up = wet ? 2.5 + Math.random() * 2 : 2;
+      particles.emit({
+        x: at.x, y: at.y, z: at.z,
+        vx: lf.t.x * speed * 0.3 - dir.x * up + lf.side.x * (Math.random() - 0.5) * 3,
+        vy: lf.t.y * speed * 0.3 - dir.y * up,
+        vz: lf.t.z * speed * 0.3 - dir.z * up + lf.side.z * (Math.random() - 0.5) * 3,
+        life: wet ? 0.45 : 0.35, size: wet ? 0.08 : 0.07,
+        r: wet ? 0.45 : 0.6, g: wet ? 0.9 : 1.6, b: wet ? 1.8 : 2.2, drag: 2, lift: wet ? -9 : 0,
+      });
     }
   };
 
@@ -259,16 +289,31 @@ function setup(kit: Kit): Game {
     tube.material.emissive.lerp(hue, Math.min(1, dt * 2));
     tube.material.emissiveIntensity = 0.75 + tubeFlash * 0.9;
     tube.update(s, hazards.gaps);
+    // The storm overhead: now and then lightning shows through the street inlets, and thunder follows.
+    stormIn -= dt;
+    if (stormIn <= 0) {
+      stormIn = 7 + Math.random() * 12;
+      storm = 1;
+      stormFlicker = Math.random() < 0.6 ? 0.18 : 0;
+      sound.play('thunder', 0.55 + Math.random() * 0.45, 0.25 + Math.random() * 0.9);
+    }
+    if (stormFlicker > 0) { stormFlicker -= dt; if (stormFlicker <= 0) storm = 0.8; }
+    storm = Math.max(0, storm - dt * (kit.reducedMotion ? 1.2 : 3.5));
+    // With less motion asked for, the lightning is a slow, soft swell instead of a flash.
+    const strike = kit.reducedMotion ? storm * 0.3 : storm;
+    scenery.flash(strike);
+    sky.intensity = 0.9 + strike * 2.2;
+    scenery.update(s, dt, clock, hazards.gaps, particles, kit.quality === 'low' ? 5 : 12);
     ambient(dt);
     kit.renderer.getDrawingBufferSize(viewSize);
     particles.update(dt, viewSize.y, camera.fov);
   };
 
   const newRun = () => {
-    s = 0; theta = 0; steer = 0; drift = 0; h = 0; vh = 0; grounded = true; coyote = 0; jumpBuffer = 0;
+    s = 0; theta = 0; steer = 0; drift = 0; h = 0; vh = 0; grounded = true; sunk = false; coyote = 0; jumpBuffer = 0;
     speed = diff.v0; topSpeed = diff.v0; time = 0; score = 0; progress = 0; multiplier = 1; bestMultiplier = 1;
     ringsGot = 0; cleared = 0; alive = true; ended = false; deadFor = 0; camTheta = 0; shake = 0; pop = 0;
-    crashFlash = 0; word = ''; wordFor = 0; newBestSaid = false;
+    crashFlash = 0; word = ''; wordFor = 0; newBestSaid = false; farthestSaid = false;
     gear = 0; chainLeft = 0; grazes = 0; flash = 0; tintLevel = 0; jumpPop = 0; tubeFlash = 0; fovKick = 0; lean = 0;
     marble.mesh.visible = true;
     marble.glow.visible = true;
@@ -303,7 +348,7 @@ function setup(kit: Kit): Game {
     const now = points();
     // The objective changes only when the best is passed, so the kit does not measure it again every frame.
     if (bestScore > 0 && now > bestScore) hud.objective('New best score: keep rolling');
-    else if (bestScore > 0) hud.objective(`Beat your best score of ${bestScore}`);
+    else if (bestScore > 0) hud.objective(`Beat your best: ${bestScore} points, ${bestDistance} m`);
     else hud.objective('Roll far: rings and close grazes raise the multiplier');
     hud.meter('gear', 'Next gear', gearFraction(time, diff));
     hud.meter('chain', 'Multiplier hold', multiplier > 1 ? chainLeft / diff.chain : 0);
@@ -365,7 +410,7 @@ function setup(kit: Kit): Game {
         s += speed * dt;
         place(dt);
         animate(dt);
-        sound.update(dt, { pace: progress, speed, grounded: false, playing: false, multiplier: 1 });
+        sound.update(dt, { pace: progress, speed, grounded: false, playing: false, multiplier: 1, rain: scenery.inletNear(s), wet: false });
         hudUpdate();
         if (deadFor <= 0) finish();
         return;
@@ -429,16 +474,26 @@ function setup(kit: Kit): Game {
       } else {
         vh -= GRAVITY * dt;
         h += vh * dt;
+        if (h < -0.05 && overHole) sunk = true;
         if (h <= 0) {
-          if (!overHole && h > -0.2) {
+          // A landing on solid floor is a landing however far one step carried it below the floor,
+          // unless the marble had already sunk into a hole: then it has hit the far lip.
+          if (!overHole && !sunk) {
             const hard = Math.min(1, -vh / JUMP);
             sound.play('land', hard);
+            if (scenery.inWater(theta)) {
+              sound.play('splash', 0.5 + hard * 0.5);
+              frameAt(s, lf);
+              placeAt(lf, theta, ROLL + BALL * 0.9, at);
+              particles.burst(at.x, at.y, at.z, Math.round(14 + hard * 24), 4.5, 0.55, 0.1, 0.45, 0.9, 1.9, -8);
+            }
             if (!kit.reducedMotion) shake = Math.max(shake, 0.08 * hard);
             frameAt(s, lf);
             placeAt(lf, theta, ROLL + BALL * 0.9, at);
             particles.burst(at.x, at.y, at.z, Math.round(10 + hard * 20), 3.5, 0.45, 0.12, 0.9, 1.3, 1.8);
             h = 0; vh = 0; grounded = true;
           } else if (!overHole) {
+            sunk = false;
             die('edge');
           } else if (h < -0.4) {
             die('fell');
@@ -501,6 +556,12 @@ function setup(kit: Kit): Game {
       }
 
       if (alive) score += speed * dt * multiplier;
+      if (!farthestSaid && bestDistance > 0 && distance() > bestDistance) {
+        farthestSaid = true;
+        say(`Past your best: ${bestDistance} m`, 2, '#ffe14d');
+        sound.play('best');
+        light(LIGHT_JUMP, '255, 225, 77', 0.8);
+      }
       if (!newBestSaid && bestScore > 0 && points() > bestScore) {
         newBestSaid = true;
         kit.hud.say('New best score. Keep going.', 3);
@@ -512,7 +573,7 @@ function setup(kit: Kit): Game {
       hazards.prune(s - 12);
       place(dt);
       animate(dt);
-      sound.update(dt, { pace: progress, speed, grounded, playing: true, multiplier });
+      sound.update(dt, { pace: progress, speed, grounded, playing: true, multiplier, rain: scenery.inletNear(s), wet: grounded && scenery.inWater(theta) });
       hudUpdate();
     },
     idle(dt: number) {
@@ -527,7 +588,7 @@ function setup(kit: Kit): Game {
       }
       fade(dt);
       animate(dt);
-      sound.update(dt, { pace: 0, speed: 0, grounded: false, playing: false, multiplier: 1 });
+      sound.update(dt, { pace: 0, speed: 0, grounded: false, playing: false, multiplier: 1, rain: scenery.inletNear(s), wet: false });
       clearOverlay(kit.hud.canvas);
     },
     snapshot() {
@@ -558,6 +619,7 @@ function setup(kit: Kit): Game {
   };
 
   tube.update(0, []);
+  scenery.update(0, 0, 0, [], particles, 0);
   place(1);
   return game;
 }
@@ -565,7 +627,7 @@ function setup(kit: Kit): Game {
 export const gameDefinition: GameDefinition = {
   title: 'Gutter Ball',
   tagline: 'A marble in a neon storm drain, and no brakes',
-  briefing: 'Roll down an endless storm drain that shifts up a gear every few seconds. Steer around grates and turning sweepers, jump the gaps, and thread rings or graze grates close to raise your multiplier. One crash ends the run, so beat your best.',
+  briefing: 'Roll down an endless storm drain under a thunderstorm, a gear faster every few seconds. Steer around grates and turning sweepers, jump the gaps, and thread rings or graze grates for a bigger multiplier. One crash ends the run: go further than your best.',
   theme: { accent: '#3ef2ff', ink: '#eef4ff', surface: '#0b0818' },
   actions: { jump: 'Jump' },
   options: [{ id: 'difficulty', label: 'Level', choices: DIFFICULTIES.map((d) => ({ id: d.id, label: d.label })) }],

@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
 import { angleDiff, basisAt, BALL, frameAt, makeFrame, placeAt, RADIUS, ROLL } from './path';
 import type { Hole } from './tube';
-import { grateTexture } from './textures';
+import { dashTexture, grateTexture } from './textures';
 import { GRAZE, hardOf, type Difficulty } from './rules';
 
 const TWO_PI = Math.PI * 2;
@@ -58,7 +58,7 @@ const GRATE_THICK = 0.18;
 const RING_RADIUS = 0.78;
 const RING_LIFT = 0.25;
 
-export function buildHazards(kit: Kit): Hazards {
+export function buildHazards(kit: Kit, env: THREE.Texture | null): Hazards {
   const group = new THREE.Group();
   const lattice = grateTexture(kit);
   lattice.repeat.set(5, 5);
@@ -70,8 +70,10 @@ export function buildHazards(kit: Kit): Hazards {
     emissive: new THREE.Color(0xff5a1f),
     emissiveMap: lattice,
     emissiveIntensity: 1.4,
-    metalness: 0.6,
-    roughness: 0.4,
+    metalness: 0.7,
+    roughness: 0.35,
+    envMap: env,
+    envMapIntensity: 0.7,
     side: THREE.DoubleSide,
   });
   const grateGlow = new THREE.MeshBasicMaterial({ color: 0xff3d1a, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
@@ -80,7 +82,10 @@ export function buildHazards(kit: Kit): Hazards {
   sweepMaterial.color = new THREE.Color(0x6a5878);
   const sweepGlow = new THREE.MeshBasicMaterial({ color: 0xff2fd0, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
   const edgeMaterial = new THREE.MeshBasicMaterial({ color: 0xffc21a });
-  const ringMaterial = new THREE.MeshStandardMaterial({ color: 0x40ffb0, emissive: new THREE.Color(0x40ffb0), emissiveIntensity: 2.2, metalness: 0.3, roughness: 0.3 });
+  const edgeBase = new THREE.Color(0xffc21a);
+  const edgeHot = new THREE.Color(0xfff3c0);
+  const dashes = dashTexture(kit);
+  const ringMaterial = new THREE.MeshStandardMaterial({ map: dashes, emissiveMap: dashes, color: 0x40ffb0, emissive: new THREE.Color(0x40ffb0), emissiveIntensity: 2.2, metalness: 0.6, roughness: 0.2, envMap: env, envMapIntensity: 0.8 });
   const ringGeometry = new THREE.TorusGeometry(RING_RADIUS, 0.075, 10, 40);
   const grateGeometries = new Map<number, THREE.BufferGeometry>();
   const glowGeometries = new Map<number, THREE.BufferGeometry>();
@@ -126,6 +131,7 @@ export function buildHazards(kit: Kit): Hazards {
   const m = new THREE.Matrix4();
   const spin = new THREE.Matrix4();
   const at = new THREE.Vector3();
+  const scaleBy = new THREE.Vector3();
 
   let next = 0;
   let laid = 0;
@@ -339,6 +345,8 @@ export function buildHazards(kit: Kit): Hazards {
       now += dt;
       const pulse = 1.4 + Math.sin(clock * 6) * 0.4;
       grateMaterial.emissiveIntensity = pulse;
+      // Gap edges blink like warning lamps.
+      edgeMaterial.color.copy(edgeBase).lerp(edgeHot, Math.max(0, Math.sin(clock * 11)) * 0.8);
       sweepMaterial.emissiveIntensity = 1.6 + Math.sin(clock * 9) * 0.5;
       for (const g of grates) {
         if (g.spin === 0) continue;
@@ -361,6 +369,15 @@ export function buildHazards(kit: Kit): Hazards {
         } else {
           mat.emissiveIntensity = 2 + Math.sin(clock * 8 + r.s) * 0.6;
         }
+        // Every ring breathes: a little wider, a little narrower.
+        const swell = r.got ? 1 + (1 - r.flash) * 0.8 : 1 + Math.sin(clock * 5 + r.s * 0.7) * 0.06;
+        frameAt(r.s, f);
+        basisAt(f, m);
+        placeAt(f, r.theta, ROLL - RING_LIFT, at);
+        m.setPosition(at);
+        spin.makeRotationZ(r.theta + clock * 0.8);
+        r.mesh.matrix.multiplyMatrices(m, spin).scale(scaleBy.setScalar(swell));
+        r.mesh.matrixWorldNeedsUpdate = true;
       }
     },
   };
